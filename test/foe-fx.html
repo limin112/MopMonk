@@ -1,0 +1,103 @@
+<!doctype html><meta charset="utf-8"><title>foe-fx</title><body style="margin:0;background:#888"><canvas id=c></canvas><script type="module">
+// The red one like the game drives him (foe work): a scripted sequence (test/seqs.js) through the game's Actor, with
+// held acts really open (motion.open → dur Infinity, u ≈ 0) and his live effects (foe-fx.js) drawn round him.
+// ?seq=<name> &n=8 &forms=0,1,2,3,4,5 &power=0 &scale=0.22 &times=… &fx=1
+// motion extras (besides the gallery's v / jump / power / u / opp): open: true (held act), land: true (the step ends
+// when he lands), push: −1..1 (beam), warp: px (clone: moved at `at`), star: px/s (throw: a shuriken leaves at `at`),
+// hit: s (a contact [t, kind ?? 'clang'] lands in HITS that long after the step starts)
+import { resetWorld, LIVE, HITS } from '../src/world.js';
+import { gy } from '../src/film.js';
+import { tiles } from '../src/tex.js';
+import { MEDIA } from '../src/media.js';
+import { drawMonk } from '../src/monkdraw.js';
+import { foe, FOE_PAL, foeHands, drawShuriken, drawCloneTrail, drawFoeExtras, resetFoeFx } from '../src/foe.js';
+import { Actor } from '../src/game/actor.js';
+import { SEQS } from './seqs.js';
+const Q = new URLSearchParams(location.search);
+const seq = SEQS[Q.get('seq') ?? 'foe'], n = +(Q.get('n') ?? 8), scale = +(Q.get('scale') ?? 0.22), fx = Q.get('fx') !== '0';
+const forms = (Q.get('forms') ?? '0,1,2,3,4,5').split(',').map(Number), power = +(Q.get('power') ?? 0);
+const MED = ['crayon', 'pencil', 'woodcut', 'charcoal', 'water', 'chalk'];
+tiles();
+const CW = Math.round(1240 * scale), CH = Math.round(1060 * scale), cv = document.getElementById('c');
+const scratch = document.createElement('canvas'); scratch.width = scratch.height = 4; const sg = scratch.getContext('2d');
+const total = seq.reduce((s, q) => s + q[1], 0);
+const times = Q.get('times') ? Q.get('times').split(',').map(Number) : Array.from({ length: n }, (_, k) => (k + 0.5) * total / n);
+cv.width = CW * times.length; cv.height = CH * forms.length;
+const g = cv.getContext('2d');
+const errs = [];
+function runRow(f, r) {
+  resetWorld(); resetFoeFx();
+  const A = new Actor('R'), O = { x: 0, y: 0 }, M = MED[f];
+  A.power = power; A.x = 4000; A.dir = 1;
+  const dt = 1 / 120, want = [...times], stars = [], trails = [];
+  let t = 0, si = -1, sEnd = 0, mo = {}, warped = false, thrown = false, col = 0, landed = false;
+  while (want.length && t < total + 2) {
+    const endNow = si < seq.length - 1 && (t >= sEnd - 1e-9 || (mo.land && landed));
+    if (endNow) {
+      si++; const [act, dur, ex = {}, m = {}] = seq[si]; mo = m;
+      A.start(t, act, m.open || m.land ? Infinity : dur, ex); sEnd = t + dur; warped = false; thrown = false; landed = false;
+      A.vx = (m.v ?? 0) * A.dir; if (m.jump) { A.vy = m.jump; A.air = Math.max(A.air, 0.01); }
+      if (m.power !== undefined) A.power = m.power;
+      if (m.hit !== undefined) HITS.push([t + m.hit, m.kind ?? 'clang', 1, 'R']);
+    }
+    if (mo.u === 'fill') A.u = Math.min(1, (t - A.t0) / (sEnd - A.t0));
+    LIVE.beamPush = -(mo.push === 'sweep' ? Math.sin((t - A.t0) * 4) : (mo.push ?? 0));
+    if (A.air > 0 || A.vy > 0) { A.vy -= 2600 * dt; A.air += A.vy * dt; if (A.air <= 0) { A.air = 0; A.vy = 0; landed = true; if (mo.land) A.vx = 0; } }
+    const at = A.cur?.[3]?.at;
+    if (mo.warp && !warped && at !== undefined && t >= at) { warped = true; const x0 = A.x; A.x += mo.warp * A.dir; trails.push({ x0, x1: A.x, y: A.y, t, dir: A.dir }); }
+    if (mo.star && !thrown && at !== undefined && t >= at) {
+      thrown = true; const h = foeHands(f, A.pose(t, O));
+      stars.push({ x: A.x + A.dir * h[0], y: A.y + h[1], vx: mo.star * A.dir, t });
+    }
+    A.x += A.vx * dt; A.step(dt);
+    O.x = A.x + (mo.opp ?? 380); O.y = gy(O.x);
+    const P = A.record(t, O);
+    if (fx) { drawFoeExtras(sg, M, { x: A.x, y: A.y, P: { ...P, sheet: f }, form: f }, t, 'back'); drawFoeExtras(sg, M, { x: A.x, y: A.y, P: { ...P, sheet: f }, form: f }, t, 'front'); }
+    while (want.length && want[0] <= t + 1e-9) {
+      want.shift();
+      const x0 = col * CW, y0 = r * CH, Pf = { ...P, sheet: f, form: f };
+      g.save(); g.beginPath(); g.rect(x0, y0, CW, CH); g.clip();
+      g.fillStyle = MEDIA[M].paper; g.fillRect(x0, y0, CW, CH);
+      // world → cell: his feet at (600, 840) of the figure canvas
+      const W = () => { g.translate(x0, y0); g.scale(scale, scale); g.translate(600 - A.x, 840 - A.y); };
+      g.save(); W(); g.strokeStyle = '#0004'; g.lineWidth = 3; g.beginPath(); g.moveTo(A.x - 3000, gy(A.x)); g.lineTo(A.x + 3000, gy(A.x)); g.stroke(); g.restore();
+      try {
+        if (fx) {
+          g.save(); W(); drawFoeExtras(g, M, { x: A.x, y: A.y, P: Pf, form: f }, t, 'back');
+          for (const T of trails) drawCloneTrail(g, M, T.x0, T.x1, T.y, t - T.t, T.dir, f);
+          g.restore();
+        }
+        const parts = foe(f, Pf);
+        const [K, Ar] = drawMonk(M, parts, col + 1, 'R' + f, FOE_PAL);
+        g.save(); g.translate(x0, y0); g.scale(scale, scale); g.drawImage(K, 0, 0); g.drawImage(Ar, 0, 0); g.restore();
+        if (fx) {
+          g.save(); W();
+          drawFoeExtras(g, M, { x: A.x, y: A.y, P: Pf, form: f }, t, 'front');
+          for (const S of stars) { const a = t - S.t; drawShuriken(g, M, S.x + S.vx * a, S.y, S.vx > 0 ? 0 : Math.PI, t); }
+          g.restore();
+        }
+      } catch (e) { errs.push(e.message); console.error(`form ${f} t ${t.toFixed(2)} ${P.act}:`, e.message, e.stack); g.fillStyle = '#f00'; g.fillRect(x0 + 10, y0 + 10, 30, 30); }
+      g.restore();
+      g.fillStyle = f === 5 ? '#fff' : '#000'; g.font = '13px monospace'; g.fillText(`${P.act} u${P.u.toFixed(2)} t${t.toFixed(2)} air${A.air.toFixed(0)}`, x0 + 4, y0 + 14);
+      g.strokeStyle = '#0006'; g.strokeRect(x0, y0, CW, CH);
+      col++;
+    }
+    t += dt;
+  }
+}
+// ?bench=1: what each live piece costs per call (ms, mean of 120 calls, flushed once), on a full-size canvas
+function bench() {
+  const B = document.createElement('canvas'); B.width = 1920; B.height = 1080; const q = B.getContext('2d');
+  const P = { t: 1, act: 'beam', t0: 0.5, t1: 1e5, u: 0, dir: 1, v: 0, vf: 0, air: 0, vy: 0, mv: 0, run: 0, ph: 0, sheet: 5, opp: [400, 0], push: 0.5, power: 1 };
+  const med = fn => { q.getImageData(0, 0, 1, 1); const a = performance.now(); for (let k = 0; k < 120; k++) fn(k); q.getImageData(0, 0, 1, 1); return +((performance.now() - a) / 120).toFixed(2); };
+  const out = {};
+  out.rig = med(k => foe(5, { ...P, t: 1 + k / 60 }));
+  out.auraBack = med(k => drawFoeExtras(q, 'chalk', { x: 900, y: 900, P: { ...P, t: 1 + k / 60 }, form: 5 }, 1 + k / 60, 'back'));
+  out.auraFront = med(k => drawFoeExtras(q, 'chalk', { x: 900, y: 900, P: { ...P, t: 1 + k / 60 }, form: 5 }, 1 + k / 60, 'front'));
+  for (const m of MED) out['clone_' + m] = med(k => drawCloneTrail(q, m, 400, 920, 900, (k % 20) * 0.02, 1, MED.indexOf(m)));
+  for (const m of MED) out['star_' + m] = med(k => drawShuriken(q, m, 900, 700, 0, k / 60));
+  return out;
+}
+if (Q.get('bench')) window.DONE = bench();
+else { forms.forEach((f, r) => runRow(f, r)); window.DONE = errs.length ? errs.slice(0, 3) : true; }
+</script>

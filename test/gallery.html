@@ -1,0 +1,65 @@
+<!doctype html><meta charset="utf-8"><title>gallery</title><body style="margin:0;background:#888"><canvas id=c></canvas><script type="module">
+// Contact sheet of one fighter running a scripted sequence through the game's Actor, drawn by the film rigs.
+// ?who=M|R &seq=<name in test/seqs.js> &n=<frames per row> &forms=0,1,2,3,4,5 &power=0 &scale=0.32
+// rows = forms (sheets/media); columns = n evenly spaced times (or &times=0.1,0.2,...). Label: act@time.
+import { resetWorld } from '../src/world.js';
+import { gy } from '../src/film.js';
+import { tiles } from '../src/tex.js';
+import { MEDIA } from '../src/media.js';
+import { drawMonk } from '../src/monkdraw.js';
+import { monk } from '../src/monk.js';
+import { foe, FOE_PAL } from '../src/foe.js';
+import { Actor } from '../src/game/actor.js';
+import { SEQS } from './seqs.js';
+const Q = new URLSearchParams(location.search);
+const who = Q.get('who') ?? 'M', seq = SEQS[Q.get('seq') ?? 'basic'], n = +(Q.get('n') ?? 8), scale = +(Q.get('scale') ?? 0.32);
+const forms = (Q.get('forms') ?? '0,1,2,3,4,5').split(',').map(Number), power = +(Q.get('power') ?? 0);
+const MED = ['crayon', 'pencil', 'woodcut', 'charcoal', 'water', 'chalk'];
+tiles();
+// simulate: steps [act, dur, extras, {v, jump, air}] at 120 Hz; record every tick
+function simulate() {
+  resetWorld();
+  const A = new Actor(who), O = { x: 0, y: 0 };
+  A.power = power;
+  const X0 = 4000;
+  A.x = X0; A.dir = 1;
+  const total = seq.reduce((s, q) => s + q[1], 0), dt = 1 / 120, frames = [];
+  const times = Q.get('times') ? Q.get('times').split(',').map(Number) : Array.from({ length: n }, (_, k) => (k + 0.5) * total / n);
+  let t = 0, si = -1, sEnd = 0, mo = {};
+  const want = [...times];
+  while (want.length && t < total + 1e-6) {
+    if (t >= sEnd - 1e-9 && si < seq.length - 1) {
+      si++; const [act, dur, ex = {}, m = {}] = seq[si]; mo = m;
+      A.start(t, act, dur, ex); sEnd = t + dur;
+      A.vx = (m.v ?? 0) * A.dir; if (m.jump) { A.vy = m.jump; A.air = Math.max(A.air, 0.01); }
+      if (m.power !== undefined) A.power = m.power;
+    }
+    if (mo.u === 'fill') A.u = Math.min(1, (t - A.t0) / (sEnd - A.t0));
+    if (A.air > 0 || A.vy > 0) { A.vy -= 2600 * dt; A.air += A.vy * dt; if (A.air <= 0) { A.air = 0; A.vy = 0; } }
+    A.x += A.vx * dt; A.step(dt);
+    O.x = A.x + (mo.opp ?? 380); O.y = gy(O.x);
+    A.record(t, O);
+    while (want.length && want[0] <= t + 1e-9) { want.shift(); frames.push({ t, P: A.pose(t, O) }); }
+    t += dt;
+  }
+  return frames;
+}
+const frames = simulate();
+const CW = Math.round(1240 * scale), CH = Math.round(1060 * scale), cv = document.getElementById('c');
+cv.width = CW * frames.length; cv.height = CH * forms.length;
+const g = cv.getContext('2d');
+forms.forEach((f, r) => {
+  frames.forEach(({ t, P }, c) => {
+    const M = MED[f];
+    g.fillStyle = MEDIA[M].paper; g.fillRect(c * CW, r * CH, CW, CH);
+    try {
+      const parts = who === 'M' ? monk(f, { ...P, sheet: f }) : foe(f, { ...P, sheet: f, form: f });
+      const [K, Ar] = drawMonk(M, parts, c + 1, who + f, who === 'M' ? undefined : FOE_PAL);
+      g.save(); g.translate(c * CW, r * CH); g.scale(scale, scale); g.drawImage(K, 0, 0); g.drawImage(Ar, 0, 0); g.restore();
+    } catch (e) { console.error(`form ${f} t ${t.toFixed(2)} ${P.act}:`, e.message); g.fillStyle = '#f00'; g.fillRect(c * CW + 10, r * CH + 10, 30, 30); }
+    g.fillStyle = f === 5 ? '#fff' : '#000'; g.font = '13px monospace'; g.fillText(`${P.act} u${P.u.toFixed(2)} t${t.toFixed(2)}`, c * CW + 4, r * CH + 14);
+    g.strokeStyle = '#0006'; g.strokeRect(c * CW, r * CH, CW, CH);
+  });
+});
+window.DONE = true;
+</script>

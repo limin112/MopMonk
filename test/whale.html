@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222"><canvas id=c width=1920 height=1080></canvas><script type="module">
+// contact sheet of the whale rescue: ?hole=<world x>&dir=1|-1&ts=0.05,0.3,...&z=0.75   (6 frames, 3×2)
+import { prepare, drawWorld, finish, withMedium } from '../src/game/render.js';
+import { gy, W, H } from '../src/film.js';
+import { whaleFx, startRescue, RESCUE_HIT, RESCUE_LEN, RESCUE_REACH, RESCUE_HIT_H, whaleSnout, rescueActive } from '../src/whale.js';
+const Q = new URLSearchParams(location.search);
+const hole = +(Q.get('hole') ?? 1600), dir = +(Q.get('dir') ?? 1), z = +(Q.get('z') ?? 0.75);
+const ts = (Q.get('ts') ?? '0.05,0.3,0.6,0.9,1.3,2.0').split(',').map(Number);
+prepare();
+const out = document.getElementById('c').getContext('2d');
+const fr = document.createElement('canvas'); fr.width = W; fr.height = H; const g = fr.getContext('2d');
+const errs = [];
+addEventListener('error', e => errs.push(e.message));
+const T0 = 10;
+startRescue(T0, hole, dir);
+const redX = hole + dir * RESCUE_REACH;
+ts.forEach((dt, k) => {
+  const t = T0 + dt;
+  const C = { x: hole + dir * 200, y: gy(hole) - 70, z, sx: 0, sy: 0 };
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
+  drawWorld(g, C, (g, i, ox, oy) => {
+    try { whaleFx(g, i, t, [ox, oy], withMedium, 'back'); } catch (e) { errs.push('back ' + i + ' ' + e.message); }
+    // stand-ins: the red one (a red post, 360 tall) at the hit point; the monk (blue post) 600 behind the hole
+    for (const [x, col] of [[redX, '#d8302a'], [hole - dir * 330, '#3f8ae6']]) { g.fillStyle = col; g.fillRect(x - ox - 25, gy(x) - oy - 360, 50, 360); }
+    try { whaleFx(g, i, t, [ox, oy], withMedium, 'front'); } catch (e) { errs.push('front ' + i + ' ' + e.message); }
+    const [sx, sy] = whaleSnout(t); g.strokeStyle = '#ff0'; g.lineWidth = 4; g.beginPath(); g.arc(sx - ox, sy - oy, 14, 0, 7); g.stroke();
+  });
+  finish(g);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.font = '48px sans-serif'; g.fillStyle = '#000'; g.fillText(`+${dt}s ${rescueActive(t) ? '' : '(off)'}`, 30, 60);
+  out.drawImage(fr, (k % 3) * 640, Math.floor(k / 3) * 540, 640, 540);
+});
+window.DONE = { errs, RESCUE_HIT, RESCUE_LEN, RESCUE_REACH, RESCUE_HIT_H };
+</script>

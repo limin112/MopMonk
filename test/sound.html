@@ -1,0 +1,61 @@
+<!doctype html><meta charset="utf-8"><title>sound check</title><link rel=icon href="data:,"><body><pre id=o>…</pre><script type="module">
+// node test/run.mjs test/sound.html window.DONE          (fetch path)
+// node test/run.mjs 'test/sound.html?bundle' window.DONE  (window.__SFX base64 path, as the single-file build does)
+import { sound } from '../src/sound.js';
+const R = { mode: location.search.includes('bundle') ? 'bundle' : 'fetch', errors: [] };
+const guard = (what, f) => { try { return f(); } catch (e) { R.errors.push(what + ': ' + e.message); } };
+const wait = s => new Promise(r => setTimeout(r, s * 1000));
+
+// 1. everything before load / unlock must be silently ignored
+guard('pre play', () => sound.play('hit_light').stop());
+guard('pre loop', () => { const h = sound.loop('beam_loop', { vol: 0.5 }); h.set({ vol: 1, pan: 0.2, rate: 1.1 }); h.stop(); });
+guard('pre ambience', () => sound.ambience([0, 0, 0, 1, 0, 0]));
+guard('pre master', () => { sound.setMaster(0.6); sound.toggleMute(); sound.toggleMute(); });
+guard('pre unknown', () => sound.play('nope'));
+
+// 2. the bundle path: build window.__SFX the way a single-file build would
+const man = await (await fetch('../sfx/manifest.json')).json();
+if (R.mode === 'bundle') {
+  const files = {};
+  for (const m of Object.values(man)) for (const f of m.files) {
+    const u = new Uint8Array(await (await fetch('../sfx/' + f)).arrayBuffer()); let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    files[f] = btoa(s);
+  }
+  window.__SFX = { manifest: man, files };
+}
+
+// 3. load + decode
+const t0 = performance.now();
+const L = await sound.load('../sfx/');
+R.loadMs = Math.round(performance.now() - t0); R.failed = L.failed; R.decodedNames = L.names; R.manifestNames = Object.keys(man).length;
+const info = sound.info();
+R.missing = Object.keys(man).filter(n => !info[n]);
+R.names = Object.fromEntries(Object.entries(info).map(([n, v]) => [n, v.dur.length > 1 ? v.dur : v.dur[0]]));
+// decoded durations vs the manifest (variants differ a little; flag > 30 ms off the mean)
+R.durMismatch = Object.entries(info).filter(([n, v]) => Math.abs(v.dur.reduce((a, b) => a + b) / v.dur.length - man[n].dur) > 0.03).map(([n]) => n);
+R.loops = Object.keys(man).filter(n => man[n].loop);
+
+// 4. unlock (headless runs with autoplay allowed) and exercise the API
+guard('unlock', () => sound.unlock());
+for (let k = 0; k < 40 && !sound.ready; k++) await wait(0.05);
+R.ready = sound.ready;
+sound.setMaster(0.05);
+let played = 0;
+for (const n of Object.keys(man)) if (!man[n].loop) guard('play ' + n, () => { if (!Object.isFrozen(sound.play(n, { vol: 0.5, pan: Math.random() * 2 - 1 }))) played++; });   // the no-op handle is frozen
+R.playedOneShots = played;
+guard('mash', () => { for (let i = 0; i < 30; i++) sound.play('hit_light'); });   // same frame → one voice
+const h = guard('loop', () => sound.loop('beam_clash_loop', { vol: 0.7 }));
+const c = guard('loop2', () => sound.loop('charge_loop'));
+guard('amb', () => sound.ambience([0, 0, 0.5, 0.5, 0, 0]));
+await wait(0.3);
+guard('loop set', () => { h.set({ vol: 0.4, pan: -0.5, rate: 1.05 }); c.set({ rate: 1.2 }); });
+await wait(0.2);
+guard('loop stop', () => { h.stop(0.2); c.stop(); sound.stopAll(); });
+guard('mute', () => { R.mutedAfterToggle = sound.toggleMute(); sound.toggleMute(); R.mutedNow = sound.muted; });
+guard('amb 2', () => sound.ambience([1, 0, 0, 0, 0, 0]));
+await wait(0.2);
+R.ok = !R.errors.length && !R.failed.length && !R.missing.length && !R.durMismatch.length && R.ready;
+document.getElementById('o').textContent = JSON.stringify(R, null, 1);
+window.DONE = R;
+</script>

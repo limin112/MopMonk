@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8"><body><canvas id=c width=1920 height=1080></canvas><script type="module">
+import { record, ACTS_M, ACTS_R } from '../src/world.js';
+import { gy } from '../src/film.js';
+import { tiles } from '../src/tex.js';
+import { drawMonk } from '../src/monkdraw.js';
+import { monk } from '../src/monk.js';
+import { foe, FOE_PAL } from '../src/foe.js';
+const MED = ['crayon','pencil','woodcut','charcoal','water','chalk'];
+tiles();
+const out = {};
+const mk = (act, t, extra={}) => ({ t, act, u: 0.5, t0: 0, t1: 1, dir: 1, v: 0, vf: 0, air: 0, vy: 0, mv: 0, run: 0, ph: t*6, sheet: 2, opp: [400, 0], push: 0, power: 0, ...extra });
+ACTS_M.push([0, 1e9, 'strike', { at: 0.5 }]); ACTS_R.push([0, 1e9, 'slash', { at: 0.5 }]);
+for (let k = 0; k < 40; k++) { record('M', { t: k*0.03, x: 4000, air: 0, v: 0, y: gy(4000), P: mk('strike', k*0.03, {at:0.5}) }); record('R', { t: k*0.03, x: 4400, air: 0, v: 0, y: gy(4400), P: mk('slash', k*0.03, {at:0.5}) }); }
+const g = document.getElementById('c').getContext('2d');
+for (let i = 0; i < 6; i++) {
+  for (const who of ['M','R']) {
+    const ts = [];
+    for (let k = 0; k < 12; k++) {
+      const P = mk(who==='M'?'strike':'slash', 0.3 + k*0.03, { at: 0.5, u: k/12, power: k%3 });
+      const a = performance.now();
+      let parts, r;
+      if (who === 'M') { parts = monk(i, P); }
+      else parts = foe(i, { ...P, form: i });
+      const b = performance.now();
+      r = drawMonk(MED[i], parts, k, who+i, who==='M'?undefined:FOE_PAL);
+      g.drawImage(r[0], 0, 0); g.drawImage(r[1], 0, 0);
+      const c = performance.now();
+      ts.push([b-a, c-b]);
+    }
+    ts.sort((x,y)=>x[0]+x[1]-y[0]-y[1]);
+    const med = ts[6];
+    out[MED[i]+who] = med.map(v=>v.toFixed(1)).join('+') + ' parts=' + (who==='M'?monk(i,mk('strike',0.5,{at:0.5})):foe(i,{...mk('slash',0.5,{at:0.5}),form:i})).length;
+  }
+}
+
+// real frame cost: rebuild + draw both figures every frame, force a flush with a 1px read
+const fr = [];
+let k = 0;
+function loop() {
+  const a = performance.now();
+  const i = k % 6;
+  const P = mk('strike', 0.3 + (k%12)*0.03, { at: 0.5, power: 1 });
+  const m = drawMonk(MED[i], monk(i, P), k, 'M'+i);
+  const r = drawMonk(MED[i], foe(i, { ...mk('slash', 0.3 + (k%12)*0.03, {at:0.5, power:1}), form: i }), k, 'R'+i, FOE_PAL);
+  g.clearRect(0,0,1920,1080); g.drawImage(m[1], 200, 0); g.drawImage(r[1], 900, 0);
+  g.getImageData(0,0,1,1);
+  fr.push(performance.now() - a);
+  if (++k < 120) requestAnimationFrame(loop);
+  else { fr.sort((x,y)=>x-y); out.frame_med = fr[60].toFixed(1); out.frame_p90 = fr[108].toFixed(1); window.RESULT = out; }
+}
+requestAnimationFrame(loop);
+
+</script>

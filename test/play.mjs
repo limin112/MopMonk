@@ -1,0 +1,31 @@
+// drive the real menus + keyboard: node test/play.mjs
+import { serve } from '../tools/serve.mjs';
+import puppeteer from '../../../moodreel/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+const srv = await serve(8769);
+const b = await puppeteer.launch({ executablePath: process.env.MOODREEL_CHROME, headless: true });
+const p = await b.newPage(); await p.setViewport({ width: 1920, height: 1080 });
+const seen = new Set();
+p.on('console', m => { const s = m.text(); if ((m.type() === 'error' || m.type() === 'warning') && !seen.has(s.slice(0, 100))) { seen.add(s.slice(0, 100)); console.log('[page]', s.slice(0, 400)); } });
+p.on('pageerror', e => console.log('[pageerror]', e.message));
+await p.goto('http://127.0.0.1:8769/index.html');
+await p.waitForFunction('window.__S && window.__S.mode === "title"', { timeout: 120000 });
+const W = ms => new Promise(r => setTimeout(r, ms));
+const st = async lbl => console.log(lbl, await p.evaluate(() => { const S = window.__S, m = S.match; if (!m) return S.mode; const f = k => `${k}:${m.F[k].state}/${m.F[k].a.act} hp${Math.round(m.F[k].hp)} qi${Math.round(m.F[k].qi)} x${Math.round(m.F[k].x)}`; return `${S.mode} ${m.phase} ${f('M')} ${f('R')}`; }));
+await p.screenshot({ path: 'test/out/play_title.png' });
+await p.keyboard.press('Enter'); await W(300); await p.screenshot({ path: 'test/out/play_setup.png' }); await st('setup');
+await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowLeft'); await W(100); // easy
+await p.keyboard.press('Enter'); await W(2600); await st('started');
+const tap = async (k, n = 1, gap = 120) => { for (let i = 0; i < n; i++) { await p.keyboard.press(k); await W(gap); } };
+await p.keyboard.down('KeyD'); await W(700); await p.keyboard.up('KeyD'); await st('walked');
+await tap('KeyJ', 3, 160); await st('light chain');
+await W(300); await tap('KeyK'); await W(200); await st('heavy');
+await p.keyboard.down('KeyU'); await W(1500); await st('charging'); await p.keyboard.up('KeyU');
+await tap('KeyL'); await W(150); await st('qi'); await p.screenshot({ path: 'test/out/play_qi.png' });
+await p.keyboard.down('KeyS'); await W(400); await st('guard'); await p.keyboard.up('KeyS');
+await tap('KeyW'); await W(250); await tap('KeyK'); await W(100); await st('air'); await p.screenshot({ path: 'test/out/play_air.png' });
+await W(800);
+await p.keyboard.down('KeyU'); await W(2500); await p.keyboard.up('KeyU'); await st('charged');
+await tap('KeyI'); await W(1100); await p.screenshot({ path: 'test/out/play_power.png' }); await st('power');
+await W(800); await tap('KeyO'); await W(400); await p.screenshot({ path: 'test/out/play_beam.png' }); await st('beam');
+await tap('Escape'); await W(200); await st('pause'); await p.screenshot({ path: 'test/out/play_pause.png' });
+await b.close(); srv.close();

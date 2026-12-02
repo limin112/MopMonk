@@ -1,0 +1,226 @@
+<!doctype html><meta charset="utf-8"><title>fx</title><body style="margin:0;background:#666"><canvas id=c width=1920 height=1080></canvas><script type="module">
+// Contact sheet of src/gfx.js: ?g=charge|lv2|pup|shots|bursts|perf. Six panels (one per medium, paper colour,
+// the medium's post over the fx layer the way the engine does it); ?fig=0 hides the fighters.
+import { tiles } from '../src/tex.js';
+import { MEDIA } from '../src/media.js';
+import * as G from '../src/gfx.js';
+// the fighters are optional (their modules belong to other people and may be mid-edit)
+let resetWorld, gy, drawMonk, monk, foe, FOE_PAL, Actor, RIGS = false;
+try {
+  ({ resetWorld } = await import('../src/world.js')); ({ gy } = await import('../src/film.js'));
+  ({ drawMonk } = await import('../src/monkdraw.js')); ({ monk } = await import('../src/monk.js'));
+  ({ Actor } = await import('../src/game/actor.js'));
+  RIGS = 'M';
+  ({ foe, FOE_PAL } = await import('../src/foe.js')); RIGS = 'MR';
+} catch (e) { console.log('fighters unavailable:', e.message); }
+const Q = new URLSearchParams(location.search), grp = Q.get('g') ?? 'all', FIG = Q.get('fig') !== '0';
+const MED = ['crayon', 'pencil', 'woodcut', 'charcoal', 'water', 'chalk'];
+tiles();
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const PW = 640, PH = 540;
+const scratch = document.createElement('canvas'); scratch.width = PW; scratch.height = PH;
+const sq = scratch.getContext('2d');
+
+// one pose of a fighter: simulate a short sequence through the Actor and take the last frame
+function poseOf(who, seq, power = 0) {
+  if (!RIGS) return null;
+  try { return poseOf_(who, seq, power); } catch (e) { console.log('pose', who, e.message); return null; }
+}
+function poseOf_(who, seq, power) {
+  resetWorld();
+  const A = new Actor(who), O = { x: 0, y: 0 }; A.power = power; A.x = 4000; A.dir = 1;
+  const dt = 1 / 120; let t = 0, P = null;
+  for (const [act, dur, ex = {}, m = {}] of seq) {
+    A.start(t, act, dur, ex); const t0 = t;
+    for (; t < t0 + dur - 1e-9; t += dt) {
+      if (m.u === 'fill') A.u = Math.min(1, (t - t0) / dur * (m.k ?? 1));
+      A.step(dt); O.x = A.x + 380; O.y = gy(O.x); A.record(t, O); P = A.pose(t, O);
+    }
+  }
+  return P;
+}
+const FIGS = {};
+function fig(q, who, f, P, x, y, dir = 1) {
+  if (!FIG || !P || !RIGS.includes(who)) { if (FIG) { q.save(); q.strokeStyle = '#0008'; q.lineWidth = 4; q.strokeRect(x - 60, y - 340, 120, 340); q.restore(); } return; }
+  const parts = who === 'M' ? monk(f, { ...P, sheet: f }) : foe(f, { ...P, sheet: f, form: f });
+  const [K, A] = drawMonk(MED[f], parts, 1, who + f, who === 'M' ? undefined : FOE_PAL);
+  const k = 1 + (who === 'M' ? 0.06 : 0.1) * (P.power ?? 0);
+  q.save(); q.translate(x, y); q.scale(dir * k, k); q.drawImage(K, -600, -840); q.drawImage(A, -600, -840); q.restore();
+}
+// a panel: paper, back fx (post), figures, front fx (post); world → panel = translate(ox, oy) scale(sc)
+function panel(i, sc, back, figs, front, label) {
+  const med = MED[i], px = (i % 3) * PW, py = Math.floor(i / 3) * PH;
+  g.save(); g.beginPath(); g.rect(px, py, PW, PH); g.clip(); g.translate(px, py);
+  g.fillStyle = MEDIA[med].paper; g.fillRect(0, 0, PW, PH);
+  const layer = (paint, seed) => {
+    sq.setTransform(1, 0, 0, 1, 0, 0); sq.clearRect(0, 0, PW, PH); sq.setTransform(sc, 0, 0, sc, 0, 0);
+    paint(sq, med); MEDIA[med].post(sq, seed); g.drawImage(scratch, 0, 0);
+  };
+  if (back) layer(back, 21);
+  if (figs) { g.save(); g.scale(sc, sc); figs(g, i); g.restore(); }
+  if (front) layer(front, 22);
+  g.fillStyle = i >= 3 && i !== 4 ? '#fff' : '#000'; g.font = '14px monospace'; g.fillText(`${med} ${label ?? ''}`, 6, 16);
+  g.restore();
+}
+const out = {};
+const T0 = 10.0;
+const sideH = 340;
+const Y = 1000;                     // ground (world) in panels at scale 0.5 (world 1280 x 1080)
+
+if (grp === 'all') {
+  // a fight frame per medium: both at level 2 locked in a beam struggle, a qi ball batted away, a hit and a landing
+  const sc = 0.4, Yw = 1250, xm = 330, xr = 1330, ub = 0.62;
+  const PM = poseOf('M', [['stance', 0.1], ['beam', 0.5]], 2), PR = poseOf('R', [['stance', 0.1], ['beam', 0.5]], 2);
+  const fm = { x: xm, y: Yw, h: sideH, side: 'M', level: 2, dir: 1 }, fr = { x: xr, y: Yw, h: sideH, side: 'R', level: 2, dir: -1 };
+  const meet = 900, my = Yw - 200;
+  for (let i = 0; i < 6; i++) panel(i, sc,
+    (q, med) => { G.drawPowerAura(q, med, fm, T0, 'back'); G.drawPowerAura(q, med, fr, T0, 'back'); G.drawStreak(q, med, { x: 1500, y: Yw - 40, vx: 1400, vy: 0, h: 300 }, T0); },
+    (q, f) => { fig(q, 'M', f, PM, xm, Yw); fig(q, 'R', f, PR, xr, Yw, -1); },
+    (q, med) => {
+      G.drawBeam(q, med, { x0: xm + 110, y0: Yw - 190, x1: meet, y1: my, side: 'M', level: 2, w: 60, age: 1 }, T0);
+      G.drawBeam(q, med, { x0: xr - 110, y0: Yw - 200, x1: meet, y1: my, side: 'R', level: 2, w: 60, age: 1 }, T0);
+      G.drawBeamKnot(q, med, meet, my, 0.9, T0, { levelM: 2, levelR: 2 });
+      G.drawPowerAura(q, med, fm, T0, 'front'); G.drawPowerAura(q, med, fr, T0, 'front');
+      G.drawBall(q, med, { x: 700, y: 420, vx: 900, vy: 300, r: 40, side: 'R', level: 0, age: 0.5, seed: 5, reflected: true }, T0);
+      G.drawBurst(q, med, { kind: 'big', x: 1250, y: 480, t0: T0 - 0.08, seed: 3, dir: 1, s: 0.9 }, T0);
+      G.drawBurst(q, med, { kind: 'qi', x: 300, y: 500, t0: T0 - 0.12, seed: 4, side: 'M', dir: -1, s: 0.8 }, T0);
+      G.drawBurst(q, med, { kind: 'land', x: 620, y: Yw, t0: T0 - 0.15, seed: 6, dir: 1, s: 0.8 }, T0);
+    }, 'fight frame');
+  G.screenFlash(g, 1920, 1080, [{ t0: T0, k: 0.15, color: '#fff6c0', d: 0.2 }], T0 + 0.05);
+}
+if (grp === 'charge') {
+  // M charging k=0.35, R charging k=1, M level 1 aura, R level 1 aura
+  const Pc = poseOf('M', [['stance', 0.2], ['charge', 0.6, {}, { u: 'fill', k: 0.35 }]]);
+  const Rc = poseOf('R', [['stance', 0.2], ['charge', 0.6, {}, { u: 'fill' }]]);
+  const M1 = poseOf('M', [['stance', 0.4]], 1), R1 = poseOf('R', [['stance', 0.4]], 1);
+  const xs = [170, 480, 800, 1110], sc = 0.5;
+  const fs = [
+    { x: xs[0], y: Y, hx: xs[0] + 90, hy: Y - 180, h: sideH, side: 'M', level: 0, k: 0.35 },
+    { x: xs[1], y: Y, hx: xs[1] + 90, hy: Y - 190, h: sideH, side: 'R', level: 0, k: 1 },
+    { x: xs[2], y: Y, h: sideH, side: 'M', level: 1, dir: 1 },
+    { x: xs[3], y: Y, h: sideH, side: 'R', level: 1, dir: -1 },
+  ];
+  for (let i = 0; i < 6; i++) panel(i, sc,
+    (q, med) => { G.drawCharge(q, med, fs[0], T0, 'back'); G.drawCharge(q, med, fs[1], T0 + 0.1, 'back'); G.drawPowerAura(q, med, fs[2], T0, 'back'); G.drawPowerAura(q, med, fs[3], T0, 'back'); },
+    (q, f) => { fig(q, 'M', f, Pc, xs[0], Y); fig(q, 'R', f, Rc, xs[1], Y); fig(q, 'M', f, M1, xs[2], Y); fig(q, 'R', f, R1, xs[3], Y, -1); },
+    (q, med) => { G.drawCharge(q, med, fs[0], T0, 'front'); G.drawCharge(q, med, fs[1], T0 + 0.1, 'front'); G.drawPowerAura(q, med, fs[2], T0, 'front'); G.drawPowerAura(q, med, fs[3], T0, 'front'); },
+    'charge .35 | charge 1 | lv1 M | lv1 R');
+}
+if (grp === 'lv2') {
+  const M2 = poseOf('M', [['stance', 0.4]], 2), R2 = poseOf('R', [['stance', 0.4]], 2);
+  const sc = 0.42, Yw = 1240, fm = { x: 380, y: Yw, h: sideH, side: 'M', level: 2, dir: 1 }, fr = { x: 1100, y: Yw, h: sideH, side: 'R', level: 2, dir: -1 };
+  for (let i = 0; i < 6; i++) panel(i, sc,
+    (q, med) => { G.drawPowerAura(q, med, fm, T0, 'back'); G.drawPowerAura(q, med, fr, T0, 'back'); },
+    (q, f) => { fig(q, 'M', f, M2, fm.x, Yw); fig(q, 'R', f, R2, fr.x, Yw, -1); },
+    (q, med) => { G.drawPowerAura(q, med, fm, T0, 'front'); G.drawPowerAura(q, med, fr, T0, 'front'); }, 'level 2');
+}
+if (grp === 'pup') {
+  // one powerup at several u (ub = 0.62): columns of the act in a strip; ?who=R ?lv=2 ?us=...
+  const who = Q.get('who') ?? 'M', lv = +(Q.get('lv') ?? 1), us = (Q.get('us') ?? '0.45,0.66,0.8').split(',').map(Number);
+  const Pp = poseOf(who, [['stance', 0.2], ['powerup', 1.6, { at: 0.99, level: lv }]], lv - 1);
+  const sc = 0.3, Yw = 1700, cw = PW / sc / us.length;
+  for (let i = 0; i < 6; i++) panel(i, sc,
+    (q, med) => us.forEach((u, c) => { q.save(); q.beginPath(); q.rect(c * cw, 0, cw, 4000); q.clip(); G.drawPowerup(q, med, { x: (c + 0.5) * cw, y: Yw, h: sideH, side: who, level: lv }, u, 0.62, T0 + u * 1.6, 'back'); q.restore(); }),
+    (q, f) => us.forEach((u, c) => fig(q, who, f, Pp, (c + 0.5) * cw, Yw)),
+    (q, med) => us.forEach((u, c) => { q.save(); q.beginPath(); q.rect(c * cw, 0, cw, 4000); q.clip(); G.drawPowerup(q, med, { x: (c + 0.5) * cw, y: Yw, h: sideH, side: who, level: lv }, u, 0.62, T0 + u * 1.6, 'front'); q.restore(); }),
+    `powerup ${who} lv${lv} u=${us.join(' ')}`);
+}
+if (grp === 'shots') {
+  const sc = 0.5;
+  for (let i = 0; i < 6; i++) panel(i, sc, null, null, (q, med) => {
+    G.drawBall(q, med, { x: 300, y: 140, vx: 1100, r: 40, side: 'M', level: 0, age: 0.3, seed: 1 }, T0);
+    G.drawBall(q, med, { x: 950, y: 140, vx: -1100, r: 46, side: 'R', level: 0, age: 0.05, seed: 2, reflected: true }, T0);
+    G.drawBall(q, med, { x: 300, y: 380, vx: 1300, r: 52, side: 'M', level: 1, age: 0.4, seed: 3 }, T0);
+    G.drawBall(q, med, { x: 950, y: 380, vx: -1300, r: 60, side: 'R', level: 2, age: 0.4, seed: 4 }, T0);
+    G.drawBeam(q, med, { x0: 80, y0: 640, x1: 640, y1: 650, side: 'M', level: 0, w: 45, age: 1 }, T0);
+    G.drawBeam(q, med, { x0: 1200, y0: 660, x1: 640, y1: 650, side: 'R', level: 0, w: 45, age: 1 }, T0);
+    G.drawBeamKnot(q, med, 640, 650, 0.8, T0);
+    G.drawBeam(q, med, { x0: 80, y0: 900, x1: 900, y1: 880, side: 'M', level: 2, w: 80, age: 1 }, T0);
+    G.drawBeam(q, med, { x0: 1200, y0: 920, x1: 1100, y1: 900, side: 'R', level: 1, w: 60, age: 0.06 }, T0);
+  }, 'balls | beams + knot | lv2 beam');
+}
+if (grp === 'bursts') {
+  const kinds = ['hit', 'big', 'clang', 'parry', 'qi', 'qiclash', 'reflect', 'power', 'land', 'dust', 'step'], ages = (Q.get('ages') ?? '0.05,0.15,0.3').split(',').map(Number);
+  const sc = 0.3, cw = PW / sc / 4, rh = PH / sc / 3;
+  // 11 kinds x ages: grid 4 cols x 3 rows per age; ?age picks one age (default 0.1)
+  const age = +(Q.get('age') ?? 0.1);
+  for (let i = 0; i < 6; i++) panel(i, sc, null, null, (q, med) => kinds.forEach((kind, k) => {
+    const x = (k % 4 + 0.5) * cw, y = (Math.floor(k / 4) + 0.6) * rh, ground = ['land', 'dust', 'step'].includes(kind);
+    G.drawBurst(q, med, { kind, x, y: ground ? y + 110 : y, t0: T0, seed: k * 3, side: k % 2 ? 'R' : 'M', dir: 1, s: 0.9 }, T0 + age);
+    q.save(); q.setTransform(1, 0, 0, 1, 0, 0); q.fillStyle = med === 'chalk' || med === 'charcoal' ? '#fff' : '#000'; q.font = '12px monospace'; q.fillText(kind, (k % 4) * cw * sc + 4, (Math.floor(k / 4) + 1) * rh * sc - 6); q.restore();
+  }), `bursts @ ${age}s`);
+  void ages;
+}
+if (grp === 'streak') {
+  const sc = 0.5, R0 = poseOf('M', [['run', 0.4, {}, { v: 400 }]]);
+  for (let i = 0; i < 6; i++) panel(i, sc, (q, med) => {
+    G.drawStreak(q, med, { x: 400, y: 700, vx: 1500, vy: 0, h: sideH }, T0);
+    G.drawStreak(q, med, { x: 950, y: 700, vx: -1000, vy: 700, h: sideH }, T0);
+  }, (q, f) => { fig(q, 'M', f, R0, 400, 700); fig(q, 'M', f, R0, 950, 700, -1); }, null, 'streaks');
+  // screen flash over the last panel
+  G.screenFlash(g, 640, 540, [{ t0: T0, k: 0.6, color: '#fff6c0', d: 0.2 }], T0 + 0.03);
+}
+
+// ---- timing: per call (median of 40, flushed) and a full fight frame on a 1920x1080 layer
+if (grp === 'perf') {
+  // flush: ?flush=gl (default) pushes the layer through a WebGL texture and reads 1 px back — the 2D canvas stays
+  // GPU-accelerated; ?flush=cpu uses getImageData, which makes Chrome demote the canvas to software (worst case)
+  const L = document.createElement('canvas'); L.width = 1920; L.height = 1080; const q = L.getContext('2d');
+  const GLC = document.createElement('canvas'); GLC.width = GLC.height = 4; const gl = GLC.getContext('webgl');
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); const fb = gl.createFramebuffer(), px = new Uint8Array(4);
+  const flushGL = () => { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, L); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+  const flush = Q.get('flush') === 'cpu' ? () => q.getImageData(0, 0, 1, 1) : flushGL;
+  out.flush = Q.get('flush') ?? 'gl';
+  { const ts = []; for (let k = 0; k < 20; k++) { const a = performance.now(); q.clearRect(0, 0, 1920, 1080); flush(); ts.push(performance.now() - a); } ts.sort((x, y) => x - y); out.flush_baseline_ms = ts[10].toFixed(2); }
+  const calls = {
+    charge: (med, t) => { G.drawCharge(q, med, { x: 700, y: 900, hx: 790, hy: 720, h: 340, side: 'M', level: 0, k: 0.8 }, t); },
+    aura1: (med, t) => { G.drawPowerAura(q, med, { x: 700, y: 900, h: 340, side: 'M', level: 1 }, t, 'back'); G.drawPowerAura(q, med, { x: 700, y: 900, h: 340, side: 'M', level: 1 }, t, 'front'); },
+    aura2M: (med, t) => { G.drawPowerAura(q, med, { x: 700, y: 900, h: 340, side: 'M', level: 2 }, t, 'back'); G.drawPowerAura(q, med, { x: 700, y: 900, h: 340, side: 'M', level: 2 }, t, 'front'); },
+    aura2R: (med, t) => { G.drawPowerAura(q, med, { x: 1200, y: 900, h: 340, side: 'R', level: 2 }, t, 'back'); G.drawPowerAura(q, med, { x: 1200, y: 900, h: 340, side: 'R', level: 2 }, t, 'front'); },
+    powerup: (med, t) => { G.drawPowerup(q, med, { x: 900, y: 900, h: 340, side: 'M', level: 2 }, 0.7, 0.62, t, 'back'); G.drawPowerup(q, med, { x: 900, y: 900, h: 340, side: 'M', level: 2 }, 0.7, 0.62, t, 'front'); },
+    ball: (med, t) => G.drawBall(q, med, { x: 900, y: 600, vx: 1200, r: 45, side: 'R', level: 0, age: 0.4, seed: 1 }, t),
+    beam: (med, t) => G.drawBeam(q, med, { x0: 200, y0: 600, x1: 1500, y1: 620, side: 'M', level: 1, w: 70, age: 1 }, t),
+    knot: (med, t) => G.drawBeamKnot(q, med, 900, 600, 1, t),
+    hit: (med, t) => G.drawBurst(q, med, { kind: 'big', x: 900, y: 600, t0: t - 0.1, seed: 1, dir: 1, s: 1 }, t),
+    qiclash: (med, t) => G.drawBurst(q, med, { kind: 'qiclash', x: 900, y: 600, t0: t - 0.1, seed: 1, dir: 1, s: 1 }, t),
+    land: (med, t) => G.drawBurst(q, med, { kind: 'land', x: 900, y: 900, t0: t - 0.1, seed: 1, dir: 1, s: 1 }, t),
+    streak: (med, t) => G.drawStreak(q, med, { x: 900, y: 900, vx: 1600, vy: 0, h: 340 }, t),
+    post: (med, t) => MEDIA[med].post(q, 3),
+  };
+  const per = {};
+  for (const [name, fn] of Object.entries(calls)) {
+    const row = [];
+    for (const med of MED) {
+      const ts = [];
+      for (let k = 0; k < 24; k++) { q.clearRect(0, 0, 1920, 1080); flush(); const a = performance.now(); fn(med, T0 + k / 30); flush(); ts.push(performance.now() - a); }
+      ts.sort((x, y) => x - y); row.push(ts[12].toFixed(2));
+    }
+    per[name] = row.join(' ');
+  }
+  out.per_call_ms = per; out.media = MED.join(' ');
+  // a busy fight frame: both level 2 auras, charge, 2 balls, beam struggle, 4 bursts, a streak, + post
+  const frame = [];
+  for (let k = 0; k < 120; k++) {
+    const med = MED[k % 6], t = T0 + k / 60;
+    const a = performance.now();
+    q.clearRect(0, 0, 1920, 1080);
+    calls.aura2M(med, t); calls.aura2R(med, t); calls.charge(med, t);
+    G.drawBall(q, med, { x: 600, y: 600, vx: 1200, r: 45, side: 'M', level: 2, age: 0.4, seed: 1 }, t);
+    G.drawBall(q, med, { x: 1300, y: 500, vx: -1200, r: 45, side: 'R', level: 2, age: 0.4, seed: 2 }, t);
+    G.drawBeam(q, med, { x0: 300, y0: 650, x1: 950, y1: 640, side: 'M', level: 2, w: 70, age: 1 }, t);
+    G.drawBeam(q, med, { x0: 1600, y0: 640, x1: 950, y1: 640, side: 'R', level: 2, w: 70, age: 1 }, t);
+    G.drawBeamKnot(q, med, 950, 640, 1, t, { levelM: 2, levelR: 2 });
+    for (const [kind, x] of [['hit', 500], ['big', 900], ['clang', 1200], ['land', 1500]]) G.drawBurst(q, med, { kind, x, y: 700, t0: t - 0.12, seed: x, dir: 1, s: 1 }, t);
+    G.drawStreak(q, med, { x: 900, y: 900, vx: 1600, vy: 0, h: 340 }, t);
+    flush();
+    const b = performance.now();
+    MEDIA[med].post(q, k % 4); flush();
+    frame.push([b - a, performance.now() - a]);
+  }
+  const med_ = i => { const v = frame.map(f => f[i]).sort((x, y) => x - y); return `${v[60].toFixed(1)} p90 ${v[108].toFixed(1)}`; };
+  out.busy_frame_fx_ms = med_(0); out.busy_frame_fx_plus_post_ms = med_(1);
+  g.drawImage(L, 0, 0);
+}
+window.RESULT = out;
+window.DONE = true;
+</script>

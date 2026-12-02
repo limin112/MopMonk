@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0"><canvas id=c width=1920 height=1080></canvas><script type="module">
+// ?x=<cam x>&y=<cam y>&z=<zoom>
+import { prepare, drawWorld, finish } from '../src/game/render.js';
+const Q = new URLSearchParams(location.search);
+const a = performance.now(); prepare(); const b = performance.now();
+const g = document.getElementById('c').getContext('2d');
+const C = { x: +(Q.get('x') ?? 5000), y: +(Q.get('y') ?? 700), z: +(Q.get('z') ?? 1), sx: 0, sy: 0 };
+drawWorld(g, C, () => {}); finish(g);
+g.getImageData(0, 0, 1, 1);
+const c = performance.now();
+for (let k = 0; k < 20; k++) { C.x += 37; drawWorld(g, C, () => {}); finish(g); g.getImageData(0, 0, 1, 1); }
+C.x -= 740; drawWorld(g, C, () => {}); finish(g);
+window.DONE = { bake: (b - a).toFixed(0), first: (c - b).toFixed(1), perFrame: ((performance.now() - c) / 21).toFixed(1) };
+</script>
