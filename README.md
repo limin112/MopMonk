@@ -5,6 +5,15 @@ by **MinLiBuilds** · Apache License 2.0 (see LICENSE and NOTICE). 使用、转�
 The fight films turned into a game: left against right. 小和尚 (the little monk) vs 红影 (the red shadow), fighting
 across the same long map of six torn-paper sheets as the films.
 
+## v3 (2026-12-03): phones, and the highlights come early
+Play online: https://labs.minlibuilds.com/mopmonk/
+- **Phones and tablets.** Touch controls show up on touch devices: a floating stick on the left, attack / qi / 变身 / beam buttons on the right.
+  变身 and 气功波 glow when they're ready. Menus work by tapping, and portrait phones show a 「请把手机横过来」 card.
+- **First round as a showcase.** In 1P as the monk, round 1 brings the big moments early: 红影 turns demon at about 9 s, your meter fills at about 13 s,
+  and the giant demon grabs your throat at about 20 s. If you're still held 2.3 s later, the whale comes. The CPU hits 30% softer in that round.
+  See `SHOW` in src/game/fight.js.
+- **Tests.** `node test/touch.mjs dev|dist` covers phone, portrait and desktop. `node test/showcase.mjs idle|cpu` runs the round-1 beats.
+
 ## v2 (2026-11-30): giant · 锁喉 · whale rescue, gentler
 Double-click `dist/MopMonk扫帚对决_v2.html`. The old `dist/MopMonk扫帚对决.html` is v1.
 - **巨魔.** 红影's second transformation turns him into the giant demon: twice his size (×2.4 drawn), slower, harder to knock back,

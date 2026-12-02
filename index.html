@@ -2,16 +2,32 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
 <title>MopMonk 扫帚对决</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #1d1a17; overflow: hidden; }
-  body { display: flex; align-items: center; justify-content: center; }
-  canvas { display: block; background: #f3ecdc; image-rendering: auto; }
+  html, body { margin: 0; height: 100%; background: #1d1a17; overflow: hidden; overscroll-behavior: none; }
+  body { display: flex; align-items: center; justify-content: center; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; background: #f3ecdc; image-rendering: auto; touch-action: none; }
+  /* phones held upright: the fight is 16:9, ask for landscape */
+  #rotate { display: none; position: fixed; inset: 0; z-index: 10; background: #1d1a17; color: #fbf6ea;
+    flex-direction: column; align-items: center; justify-content: center; gap: 28px; text-align: center;
+    font-family: 'Hannotate SC', 'HanziPen SC', 'Kaiti SC', 'STKaiti', 'PingFang SC', 'Microsoft YaHei', serif; }
+  #rotate .ph { width: 64px; height: 108px; border: 5px solid #fbf6ea; border-radius: 12px; position: relative; animation: turn 2.2s ease-in-out infinite; }
+  #rotate .ph::after { content: ''; position: absolute; left: 50%; bottom: 7px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #f28a2a; }
+  #rotate .t { font-size: 30px; letter-spacing: .2em; }
+  #rotate .s { font-size: 16px; letter-spacing: .15em; opacity: .7; }
+  @keyframes turn { 0%, 25% { transform: rotate(0); } 55%, 100% { transform: rotate(-90deg); } }
+  @media (orientation: portrait) { body.touch #rotate { display: flex; } }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="rotate"><div class="ph"></div><div class="t">请把手机横过来</div><div class="s">MopMonk 扫帚对决 · 横屏开打</div></div>
 <script type="module" src="src/game/main.js"></script>
 </body>
 </html>

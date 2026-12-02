@@ -16,6 +16,10 @@ export const RAMP = { k0: 0.4, t0: 6, t1: 45 };          // damage ×k0 until t0
 export const QI_GAIN = { hit: 0.3, hurt: 0.28, charge: 72, regen: 2.5 };
 export const LOW_HP = 400;                               // dropping below this: qi meter filled once a round (变身!)
 export const WHALE_HP = 380;                             // the monk dropping below this: the whale comes, once a round
+// v3 showcase (1P as the monk, round 1): the trailer's moments come early for a first-time player — the red one
+// turns demon (~9 s), the monk's meter fills (~13 s), the giant demon (~21 s) reaches for his throat; if he hasn't
+// broken free by then, the whale comes. Times are seconds of fight; each beat fires once.
+export const SHOW = { r1: 9, mFull: 13, r2: 21, grabAfter: 1.4, grabDist: 560, whaleAfter: 2.3, soft: 0.7 };   // soft: the CPU's blows in that round
 export const CHOKE = { dx: 400, squeezeAt: 0.9, every: 0.8, dmg: 42, max: 3.6, throwDmg: 70, mash: 7, qi: 22 };
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ssr = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
@@ -59,7 +63,8 @@ export class Fighter {
 }
 
 export class Match {
-  constructor({ padM, padR, onSound = () => {}, round = 1 }) {
+  constructor({ padM, padR, onSound = () => {}, round = 1, showcase = false }) {
+    this.showcase = showcase;
     resetWorld();
     this.F = { M: new Fighter('M', padM), R: new Fighter('R', padR) };
     this.t = 0; this.real = 0; this.stop = 0; this.slow = null; this.round = round; this.timer = 99;
@@ -118,6 +123,7 @@ export class Match {
       if (this.timer <= 0) this.timeUp();
       for (const f of [M, R]) if (f.state !== 'beam' && f.state !== 'powerup') f.qi = Math.min(100, f.qi + dt * QI_GAIN.regen);
     }
+    if (this.showcase && this.round === 1 && this.phase === 'fight') this.direct();
     for (const f of [M, R]) if (this.phase === 'fight') this.think(f, dt);
     for (const f of [M, R]) this.physics(f, dt);
     this.separate();
@@ -439,7 +445,7 @@ export class Match {
     if (t - o.comboT > 1.0) o.combo = 0;
     o.combo++; o.comboT = t;
     const scale = Math.max(0.5, 1 - 0.1 * (o.combo - 1)) * (o.state === 'charge' ? 1.2 : 1);
-    const raw = base * f.dk() * scale, dmg = Math.max(1, Math.round(raw * this.ramp()));
+    const raw = base * this.dk(f) * scale, dmg = Math.max(1, Math.round(raw * this.ramp()));
     o.hp = Math.max(0, o.hp - dmg);
     f.qi = Math.min(100, f.qi + raw * QI_GAIN.hit); o.qi = Math.min(100, o.qi + raw * QI_GAIN.hurt);   // qi from the unramped blow
     o.flash = this.real; o.lastHitBy = f.side;
@@ -600,7 +606,7 @@ export class Match {
       if (reach > 0 && reach < b.len && this.vulnerable(o) && Math.abs(o.y - f.y) < 300) {
         b.tip = o.x - f.dir * 40;
         const facing = Math.sign(f.x - o.x) === o.dir;
-        const dps = f.mv.beam.dps * f.dk() * this.ramp();
+        const dps = f.mv.beam.dps * this.dk(f) * this.ramp();
         if (o.state === 'guard' && facing) {
           o.hp = Math.max(1, o.hp - dps * 0.2 * dt); o.a.vx = f.dir * 320;
           if (this.t - (b.lastFx ?? 0) > 0.12) { b.lastFx = this.t; this.burst('qi', b.tip, f.palms()[1], { s: 0.4, side: f.side }); }
@@ -695,6 +701,27 @@ export class Match {
     if (o.lowBoost || o.hp <= 0 || o.hp >= LOW_HP || o.level >= 2 || this.phase !== 'fight') return;
     o.lowBoost = true; o.qi = 100;
     this.say('气满! 快变身!', o.x, o.y - o.h - 110, { side: o.side, d: 1.5 });
+  }
+
+  dk(f) { return f.dk() * (this.showcase && this.round === 1 && f.side === 'R' ? SHOW.soft : 1); }
+  // ---- v3: the first round's showcase (see SHOW) ------------------------------------------------------------------
+  direct() {
+    const { M, R } = this.F, T = this.fightT, d = (this.show ??= {});
+    if (!d.r1 && T >= SHOW.r1 && R.level === 0 && R.state === 'free') { d.r1 = true; R.qi = 100; }   // the CPU 变身s soon after
+    if (!d.mFull && T >= SHOW.mFull && M.level === 0 && M.state !== 'powerup' && M.state !== 'held') {
+      d.mFull = true;
+      if (M.qi < 100) { M.qi = 100; this.say('气满! 快变身!', M.x, M.y - M.h - 110, { side: 'M', d: 1.5 }); }
+    }
+    if (!d.r2 && T >= SHOW.r2 && R.level === 1 && R.state === 'free') { d.r2 = true; R.qi = 100; }
+    if (R.level >= 2 && R.state !== 'powerup') d.giantT ??= T;
+    if (!d.grab && d.giantT !== undefined && T >= d.giantT + SHOW.grabAfter && R.state === 'free' && !this.choke && !this.rescue
+      && Math.abs(M.x - R.x) < SHOW.grabDist && this.vulnerable(M) && M.air < 120) {
+      d.grab = true; R.a.dir = Math.sign(M.x - R.x) || R.a.dir; R.qi = Math.max(R.qi, 25); this.attack(R, 'grab');
+    }
+    // his first choke: the meter fills fast (so 变身挣脱 is offered); still held after a while → the whale
+    const c = this.choke;
+    if (c && !d.choke1) { d.choke1 = true; M.qi = Math.max(M.qi, 72); c.show = true; }
+    if (c?.show && !c.burst && !M.whaleUsed && this.t > c.t0 + SHOW.whaleAfter) this.whalePending = true;
   }
 
   // ---- 锁喉: the giant's grab -----------------------------------------------------------------------------------

@@ -19,6 +19,12 @@ export const KEYMAPS = {
   },
 };
 
+// Touch (src/game/touch.js) merges into the 1P pad (the one on KEYMAPS.solo) like a held key:
+//   held  = buttons a finger is on now; latch = pressed since the last poll (a tap shorter than a frame still counts once);
+//   force = per-button queue of forced states for the next polls (the stick pushed to its rim → a double tap → run).
+export const TOUCH = { on: false, held: {}, latch: {}, force: {} };
+export function touchReset() { TOUCH.held = {}; TOUCH.latch = {}; TOUCH.force = {}; }
+
 const down = new Set();
 const events = [];                       // [code, time] key presses since last poll
 export function initKeys(onAny) {
@@ -44,6 +50,14 @@ export class Pad {
     if (this.virtual) Object.assign(h, this.virtual);
     else {
       if (this.map) for (const [code, b] of Object.entries(this.map)) if (down.has(code)) h[b] = true;
+      if (TOUCH.on && this.map === KEYMAPS.solo) {
+        for (const b of BTN) {
+          if (TOUCH.held[b] || TOUCH.latch[b]) h[b] = true;
+          const q = TOUCH.force[b];
+          if (q?.length) h[b] = q.shift();
+        }
+        TOUCH.latch = {};
+      }
       const gp = this.gp !== null ? gamepads?.[this.gp] : null;
       if (gp) {
         const B = i => gp.buttons[i]?.pressed, ax = gp.axes[0] ?? 0, ay = gp.axes[1] ?? 0;

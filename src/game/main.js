@@ -7,7 +7,8 @@ import * as FO from '../foe.js';
 import * as FOEFX from '../foe-fx.js';
 import { prepare, drawWorld, finish, withMedium, putFigure, camRange, gdraw, guard, AY, ZMIN, MED, N, leftOf, rightOf, WALL } from './render.js';
 import { Match, NAMES, FORM_H } from './fight.js';
-import { Pad, KEYMAPS, initKeys, takeKeyEvents } from './input.js';
+import { Pad, KEYMAPS, initKeys, takeKeyEvents, TOUCH } from './input.js';
+import { initTouch, touchFrame, touchShown, drawTouch, portraitBlocked } from './touch.js';
 import { AI } from './ai.js';
 import { whaleFx, rescueActive } from '../whale.js';
 import { drawHud, drawTexts, banner, text, inkRect, FONT, TITLE_FONT, SIDE_COL } from './hud.js';
@@ -18,7 +19,7 @@ function fit() {
   const k = Math.min(innerWidth / W, innerHeight / H);
   cv.style.width = `${W * k}px`; cv.style.height = `${H * k}px`;
 }
-addEventListener('resize', fit); fit();
+addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 120)); fit();
 const Q = new URLSearchParams(location.search);
 
 // ---- optional modules (built in parallel): effects and sound ----------------------------------------------------
@@ -33,6 +34,8 @@ let gamepads = [];
 
 initKeys(e => { SND?.unlock?.(); onKey(e.code); });
 addEventListener('pointerdown', e => { SND?.unlock?.(); onPointer(e); });
+// phones / tablets: on-screen stick + buttons (touch.js); the pause button pauses like Esc
+initTouch(cv, { state: () => S, unlock: () => SND?.unlock?.(), onPause: () => { if (S.mode === 'fight' && !S.paused) onKey('Escape'); } });
 
 // ---- sound hook ---------------------------------------------------------------------------------------------
 function onSound(name, x, o = {}) {
@@ -61,7 +64,7 @@ function newMatch(kind) {
     const human = new Pad(KEYMAPS.solo, 0), cpu = new Pad();
     if (S.sub.side === 0) { padM = human; padR = cpu; S.tags = { M: '1P', R: 'CPU' }; } else { padM = cpu; padR = human; S.tags = { M: 'CPU', R: '1P' }; }
   }
-  S.match = new Match({ padM, padR, onSound });
+  S.match = new Match({ padM, padR, onSound, showcase: kind === '1p' && S.sub.side === 0 || Q.get('showcase') === '1' });
   const diff = DIFFS[S.sub.diff];
   if (kind === 'demo') S.ai = [new AI(S.match, 'M', 'hard'), new AI(S.match, 'R', 'hard')];
   else if (kind === '1p') S.ai = [new AI(S.match, S.sub.side === 0 ? 'R' : 'M', diff)];
@@ -70,14 +73,17 @@ function newMatch(kind) {
 }
 
 // ---- menus --------------------------------------------------------------------------------------------------
-const TITLE_ITEMS = ['1P 对 电脑', '2P 对战', '操作说明'];
+const TITLE_ALL = ['1P 对 电脑', '2P 对战', '操作说明'];
+const titleItems = () => (TOUCH.on ? [TITLE_ALL[0], TITLE_ALL[2]] : TITLE_ALL);   // one keyboard for 2P: not on a phone
 function onKey(code) {
   const up = ['ArrowUp', 'KeyW'].includes(code), dn = ['ArrowDown', 'KeyS'].includes(code), lf = ['ArrowLeft', 'KeyA'].includes(code), rt = ['ArrowRight', 'KeyD'].includes(code);
   const ok = ['Enter', 'Space', 'KeyJ', 'KeyF', 'NumpadEnter'].includes(code), back = ['Escape', 'Backspace'].includes(code);
   if (S.mode === 'title') {
-    if (up) { S.menu = (S.menu + 2) % 3; onSound('ui_move'); }
-    if (dn) { S.menu = (S.menu + 1) % 3; onSound('ui_move'); }
-    if (ok) { onSound('ui_ok'); if (S.menu === 0) S.mode = 'setup'; else if (S.menu === 1) newMatch('2p'); else S.mode = 'help'; }
+    const items = titleItems(), n = items.length;
+    S.menu = Math.min(S.menu, n - 1);
+    if (up) { S.menu = (S.menu + n - 1) % n; onSound('ui_move'); }
+    if (dn) { S.menu = (S.menu + 1) % n; onSound('ui_move'); }
+    if (ok) { onSound('ui_ok'); const it = items[S.menu]; if (it === TITLE_ALL[0]) S.mode = 'setup'; else if (it === TITLE_ALL[1]) newMatch('2p'); else S.mode = 'help'; }
   } else if (S.mode === 'setup') {
     if (up || dn) { S.setRow = (S.setRow ?? 0) ^ 1; onSound('ui_move'); }
     if (lf || rt) { if ((S.setRow ?? 0) === 0) S.sub.side ^= 1; else S.sub.diff = (S.sub.diff + (rt ? 1 : 2)) % 3; onSound('ui_move'); }
@@ -102,15 +108,25 @@ function onKey(code) {
 }
 function onPointer(e) {
   const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+  if (portraitBlocked()) return;                                        // the "turn the phone" card is up
+  const tch = TOUCH.on && e.pointerType !== 'mouse', hitY = tch ? 56 : 42; // fingers: bigger targets
   if (S.mode === 'title') {
-    TITLE_ITEMS.forEach((_, i) => { if (Math.abs(y - (640 + i * 96)) < 42 && Math.abs(x - W / 2) < 260) { S.menu = i; onKey('Enter'); } });
+    titleItems().forEach((_, i) => { if (Math.abs(y - (640 + i * 96)) < hitY && Math.abs(x - W / 2) < (tch ? 340 : 260)) { S.menu = i; onKey('Enter'); } });
   } else if (S.mode === 'setup') {
-    if (Math.abs(y - 470) < 60) { S.setRow = 0; S.sub.side = x < W / 2 ? 0 : 1; }
+    if (TOUCH.on && x < 330 && y < 170) { S.mode = 'title'; onSound('ui_move'); }   // ‹ 返回
+    else if (Math.abs(y - 470) < 60) { S.setRow = 0; S.sub.side = x < W / 2 ? 0 : 1; }
     else if (Math.abs(y - 650) < 50) { S.setRow = 1; S.sub.diff = Math.max(0, Math.min(2, Math.floor((x - (W / 2 - 360)) / 240))); }
-    else if (Math.abs(y - 840) < 50) onKey('Enter');
+    else if (Math.abs(y - 840) < (tch ? 70 : 50)) onKey('Enter');
   } else if (S.mode === 'help') onKey('Escape');
-  else if (S.mode === 'fight' && S.match?.phase === 'end') onKey('Enter');
+  else if (S.mode === 'fight' && S.paused) {
+    [0, 1].forEach(i => { if (Math.abs(y - (560 + i * 100)) < 48 && Math.abs(x - W / 2) < 300) { S.pmenu = i; onKey('Enter'); } });
+  } else if (S.mode === 'fight' && S.match?.phase === 'end') {
+    if (tch && S.match.real - S.match.phaseT < 1.2) return;            // a thumb still mashing when it ended
+    if (TOUCH.on && Math.abs(y - END_BACK_Y) < 60 && Math.abs(x - W / 2) < 260) onKey('Escape');
+    else onKey('Enter');
+  }
 }
+const END_BACK_Y = 860;
 
 // ---- figures (drawn on twos, like the films) -----------------------------------------------------------------
 const figs = { M: new Map(), R: new Map() };
@@ -247,9 +263,12 @@ function drawFight(m) {
     if (el < 1.6) banner(g, m.phase === 'ko' ? 'K.O.' : '时间到', null, el, { color: '#c8301a', size: 200 });
     else if (el > 2.0) banner(g, m.winner ? `${NAMES[m.winner]} 胜` : '平局', null, el - 2.0, { color: m.winner ? SIDE_COL[m.winner].dark : '#2a2230' });
   } else if (m.phase === 'end') {
-    banner(g, `${NAMES[m.matchWinner]} 获胜!`, 'Enter 再来一局 · Esc 返回标题', el, { color: SIDE_COL[m.matchWinner].dark, size: 160 });
+    banner(g, `${NAMES[m.matchWinner]} 获胜!`, TOUCH.on ? '点屏幕 再来一局' : 'Enter 再来一局 · Esc 返回标题', el, { color: SIDE_COL[m.matchWinner].dark, size: 160 });
+    if (TOUCH.on && el > 1.2) { g.save(); g.fillStyle = 'rgba(251,246,234,0.7)'; g.fillRect(W / 2 - 170, END_BACK_Y - 45, 340, 90); g.restore(); inkRect(g, W / 2 - 170, END_BACK_Y - 45, 340, 90, 41, 3.4); text(g, '返回标题', W / 2, END_BACK_Y, { size: 52 }); }
   }
-  if (m.lock) text(g, '连打攻击键!', W / 2, 200, { size: 54, color: '#c8301a', alpha: 0.6 + 0.4 * Math.sin(m.real * 12) });
+  const touchUI = touchShown();
+  if (m.lock) text(g, touchUI ? '连点 轻击!' : '连打攻击键!', W / 2, touchUI ? 250 : 200, { size: 54, color: '#c8301a', alpha: 0.6 + 0.4 * Math.sin(m.real * 12) });
+  if (touchUI) drawTouch(g, m, m.real);
   if (S.paused) {
     g.save(); g.fillStyle = 'rgba(30,25,35,0.45)'; g.fillRect(0, 0, W, H); g.restore();
     text(g, '暂停', W / 2, 380, { size: 120 });
@@ -268,8 +287,8 @@ function drawTitle(tr) {
   drawBackdrop(tr);
   text(g, 'MopMonk', W / 2, 300, { size: 190, font: TITLE_FONT, color: '#2a2230', sw: 12 });
   text(g, '扫 帚 对 决', W / 2, 450, { size: 76, color: '#c8501a', sw: 10 });
-  TITLE_ITEMS.forEach((s, i) => text(g, (S.menu === i ? '▶ ' : '') + s, W / 2, 640 + i * 96, { size: 62, color: S.menu === i ? '#c8301a' : '#2a2230', sw: 9 }));
-  text(g, '↑↓ 选择 · Enter 确定', W / 2, H - 60, { size: 30, alpha: 0.7 });
+  titleItems().forEach((s, i) => text(g, (S.menu === i ? '▶ ' : '') + s, W / 2, 640 + i * 96, { size: 62, color: S.menu === i ? '#c8301a' : '#2a2230', sw: 9 }));
+  text(g, TOUCH.on ? '点一下选择 · 横屏玩' : '↑↓ 选择 · Enter 确定', W / 2, H - 60, { size: TOUCH.on ? 38 : 30, alpha: 0.7 });
 }
 function drawSetup(tr) {
   drawBackdrop(tr);
@@ -288,7 +307,10 @@ function drawSetup(tr) {
     text(g, n, x, 652, { size: 54, color: sel ? '#c8301a' : '#7a7070' });
   });
   text(g, '▶ 开 打', W / 2, 840, { size: 80, color: '#c8301a' });
-  text(g, '↑↓ 切换 · ←→ 选择 · Enter 开打 · Esc 返回', W / 2, H - 60, { size: 30, alpha: 0.7 });
+  if (TOUCH.on) {
+    text(g, '‹ 返回', 150, 100, { size: 50, color: '#2a2230' });
+    text(g, '点选角色和难度 · 点 开打', W / 2, H - 60, { size: 38, alpha: 0.7 });
+  } else text(g, '↑↓ 切换 · ←→ 选择 · Enter 开打 · Esc 返回', W / 2, H - 60, { size: 30, alpha: 0.7 });
 }
 const HELP = [
   ['', '1P', '2P 左', '2P 右'],
@@ -302,11 +324,31 @@ const HELP = [
   ['变身 (气满)', 'I', 'T', "' / 5"],
   ['气功波 (变身后)', 'O', 'Y', '\\ / 6'],
 ];
+const HELP_TOUCH = [
+  ['左手 摇杆', '左右=走 · 推到底=跑 · 上推=跳 · 下拉=防御'],
+  ['轻击', '连点三段 · 对波/被锁喉时 狂点!'],
+  ['重击', '空中=下劈 · 摇杆下拉+重击=必杀'],
+  ['气功', '气功弹 (贴身=必杀)'],
+  ['跳 · 防御', '点 跳 起跳 · 按住 防御 (刚好防住=弹反)'],
+  ['蓄气', '按住攒气'],
+  ['变身', '气满时发光，点一下变身'],
+  ['气功波', '变身后按住发波 · 顶上 Ⅱ 暂停'],
+];
 function drawHelp(tr) {
   drawBackdrop(tr);
   g.save(); g.fillStyle = 'rgba(251,246,234,0.82)'; g.fillRect(160, 90, W - 320, H - 180); g.restore();
   inkRect(g, 160, 90, W - 320, H - 180, 4, 4);
   text(g, '操作说明', W / 2, 160, { size: 80 });
+  if (TOUCH.on) {                                    // a phone: the on-screen controls, not the key table
+    HELP_TOUCH.forEach(([a, b], i) => {
+      const y = 260 + i * 62;
+      text(g, a, 600, y, { size: 40, align: 'right', color: '#c8301a' });
+      text(g, b, 650, y, { size: 38, align: 'left', color: '#2a2230' });
+    });
+    text(g, '红影二段变身=巨魔，贴身会锁喉：连点 轻击 挣脱，或气满点 变身 挣脱。小和尚血少时，鲸鱼会来救场！', W / 2, 905, { size: 30, color: '#c8301a' });
+    text(g, '越往左越年轻(快但弱)，越往右越老(慢但狠)。点屏幕返回', W / 2, 955, { size: 30, color: '#5a3a2a' });
+    return;
+  }
   HELP.forEach((r, i) => {
     const y = 250 + i * 58;
     text(g, r[0], 640, y, { size: 36, align: 'right', color: '#5a3a2a' });
@@ -339,6 +381,8 @@ function frame() {
     else if (S.mode === 'help') drawHelp(tr);
     else if (S.mode === 'fight') {
       const m = S.match;
+      if (!S.paused && S.kind !== 'demo' && portraitBlocked()) { S.paused = true; S.pmenu = 0; }   // a phone turned upright: wait
+      touchFrame();
       if (!S.paused) {
         acc += dt * (+(Q.get('speed') ?? 1));
         let n = 0;

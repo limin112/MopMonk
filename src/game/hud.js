@@ -4,6 +4,7 @@ import { W, H, B } from '../film.js';
 import { hash } from '../../kit/core.js';
 import { NAMES, FORMS } from './fight.js';
 import { WALL } from './render.js';
+import { TOUCH, KEYMAPS } from './input.js';
 
 export const FONT = "'Hannotate SC', 'HanziPen SC', 'Kaiti SC', 'STKaiti', 'PingFang SC', 'Microsoft YaHei', serif";
 export const TITLE_FONT = "Chalkduster, 'Hannotate SC', 'Comic Sans MS', cursive";
@@ -78,13 +79,13 @@ export function drawHud(g, match, tags, now) {
   bar(g, R, false, tags.R, now);
   // v2 prompts: 变身 is ready / held by the throat
   for (const [f, left] of [[M, true], [R, false]]) {
-    const key = powerKey(f);
+    const key = powerKey(f), touch = TOUCH.on && f.pad?.map === KEYMAPS.solo;   // on a phone: name the on-screen button
     if (!key || match.phase !== 'fight') continue;
     const x = left ? 70 + 380 : W - 70 - 380, blink = 0.82 + 0.18 * Math.sin(now * 10);
     if (f.state === 'held') {
-      text(g, '被锁喉! 连打攻击键挣脱', W / 2, 250, { size: 56, color: '#c8301a', alpha: blink, sw: 9 });
-      if (f.qi >= (f.level < 2 ? 100 : 50)) text(g, `按 ${key} 变身挣脱!`, W / 2, 320, { size: 64, color: '#c8901a', alpha: blink, sw: 9 });
-    } else if (f.qi >= 100 && f.level < 2) text(g, `按 ${key} 变身!`, x, 180, { size: 54 * (1 + 0.06 * Math.sin(now * 10)), color: '#b8200a', sw: 10 });
+      text(g, touch ? '被锁喉! 连点 轻击 挣脱' : '被锁喉! 连打攻击键挣脱', W / 2, 250, { size: 56, color: '#c8301a', alpha: blink, sw: 9 });
+      if (f.qi >= (f.level < 2 ? 100 : 50)) text(g, touch ? '点 变身 键挣脱!' : `按 ${key} 变身挣脱!`, W / 2, 320, { size: 64, color: '#c8901a', alpha: blink, sw: 9 });
+    } else if (f.qi >= 100 && f.level < 2) text(g, touch ? '点 变身 键!' : `按 ${key} 变身!`, x, 180, { size: 54 * (1 + 0.06 * Math.sin(now * 10)), color: '#b8200a', sw: 10 });
   }
   // timer
   const tm = Math.ceil(match.timer);
