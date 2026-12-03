@@ -18,7 +18,7 @@ export class AI {
     const v = {};
     const toward = Math.sign(o.x - f.x) || 1, fwd = toward > 0 ? 'right' : 'left', back = toward > 0 ? 'left' : 'right';
     const dist = Math.abs(o.x - f.x);
-    if (m.phase !== 'fight') { f.pad.virtual = v; this.q.length = 0; return; }
+    if (m.phase !== 'fight' || (this.side === 'R' && m.show?.hush)) { f.pad.virtual = v; this.q.length = 0; return; }   // hush: the showcase's grab (fight.js direct)
     // held by the throat: 变身 out of it when the meter allows, else wriggle (mash) at his own pace
     if (f.state === 'held') {
       if (f.qi >= (f.level < 2 ? 100 : 50) && m.t - f.a.t0 > 1.1 + 0.6 * (1 - d.guard) && now - (this.heldT ?? 0) > 0.5) { this.press('power'); this.heldT = now; }

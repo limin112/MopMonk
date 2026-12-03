@@ -13,13 +13,15 @@ import { startRescue, resetRescue, whaleSnout, RESCUE_HIT, RESCUE_LEN, RESCUE_RE
 // comes often; the giant demon (red level 2, twice his size) and its throat grab (锁喉); the whale's rescue
 export const GIANT = 1;                                  // the giant adds ×(1 + GIANT) to the red one's size
 export const RAMP = { k0: 0.4, t0: 6, t1: 45 };          // damage ×k0 until t0 s of fight, ×1 from t1 s
-export const QI_GAIN = { hit: 0.3, hurt: 0.28, charge: 72, regen: 2.5 };
+export const QI_GAIN = { hit: 0.22, hurt: 0.28, charge: 72, regen: 2.5 };
+// no endless J loops: the max-th blow of a combo knocks him down (he gets up with a moment of invulnerability); later blows give less qi
+export const COMBO = { max: 5, push: 420, lift: 380, qiFall: 0.6 };
 export const LOW_HP = 400;                               // dropping below this: qi meter filled once a round (变身!)
 export const WHALE_HP = 380;                             // the monk dropping below this: the whale comes, once a round
 // v3 showcase (1P as the monk, round 1): the trailer's moments come early for a first-time player — the red one
 // turns demon (~9 s), the monk's meter fills (~13 s), the giant demon (~21 s) reaches for his throat; if he hasn't
 // broken free by then, the whale comes. Times are seconds of fight; each beat fires once.
-export const SHOW = { r1: 9, mFull: 13, r2: 21, grabAfter: 1.4, grabDist: 560, whaleAfter: 2.3, soft: 0.7 };   // soft: the CPU's blows in that round
+export const SHOW = { r1: 9, mFull: 13, r2: 17, grabAfter: 1.4, grabDist: 560, whaleAfter: 2.3, soft: 0.7 };   // soft: the CPU's blows in that round
 export const CHOKE = { dx: 400, squeezeAt: 0.9, every: 0.8, dmg: 42, max: 3.6, throwDmg: 70, mash: 7, qi: 22 };
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ssr = (a, b, x) => { const u = clamp((x - a) / (b - a)); return u * u * (3 - 2 * u); };
@@ -397,7 +399,7 @@ export class Match {
     const top = f.y + m.y[0] * scale, bot = f.y + m.y[1];
     return o.y - o.h < bot && o.y > top;
   }
-  vulnerable(o) { return !(this.t < o.inv || o.state === 'blasted' || o.state === 'powerup' || o.state === 'held' || o.ko || o.state === 'intro' || (o.state === 'down' && o.a.act === 'getup')); }
+  vulnerable(o) { return !(this.t < o.inv || o.state === 'blasted' || o.state === 'powerup' || o.state === 'held' || o.ko || o.state === 'intro' || o.state === 'down'); }   // no hitting him while he is down
   // blows hurt less at the start of a round
   ramp() { return RAMP.k0 + (1 - RAMP.k0) * ssr(RAMP.t0, RAMP.t1, this.fightT ?? 0); }
   // a blow lands on (or is blocked by) the other one
@@ -447,13 +449,15 @@ export class Match {
     const scale = Math.max(0.5, 1 - 0.1 * (o.combo - 1)) * (o.state === 'charge' ? 1.2 : 1);
     const raw = base * this.dk(f) * scale, dmg = Math.max(1, Math.round(raw * this.ramp()));
     o.hp = Math.max(0, o.hp - dmg);
-    f.qi = Math.min(100, f.qi + raw * QI_GAIN.hit); o.qi = Math.min(100, o.qi + raw * QI_GAIN.hurt);   // qi from the unramped blow
+    const qk = 1 / (1 + COMBO.qiFall * (o.combo - 1));    // the 2nd, 3rd … blow of a combo gives less
+    f.qi = Math.min(100, f.qi + raw * QI_GAIN.hit * qk); o.qi = Math.min(100, o.qi + raw * QI_GAIN.hurt * qk);   // qi from the unramped blow
     o.flash = this.real; o.lastHitBy = f.side;
     this.interrupt(o);
     this.lowHp(o);
     let react = m.react ?? 'hurt';
     if (o.hp <= 0) react = 'blasted';
     if (!o.grounded && react !== 'blasted') react = 'blasted';
+    if (react !== 'blasted' && o.combo >= COMBO.max) { react = 'blasted'; m = { ...m, push: COMBO.push, lift: COMBO.lift }; }
     const big = react === 'blasted';
     const k = kind ?? (big ? 'big' : 'hit');
     this.burst(k, cx, cy, { dir, s: big ? 1 : 0.6, side: f.side });
@@ -714,8 +718,9 @@ export class Match {
     }
     if (!d.r2 && T >= SHOW.r2 && R.level === 1 && R.state === 'free') { d.r2 = true; R.qi = 100; }
     if (R.level >= 2 && R.state !== 'powerup') d.giantT ??= T;
-    if (!d.grab && d.giantT !== undefined && T >= d.giantT + SHOW.grabAfter && R.state === 'free' && !this.choke && !this.rescue
-      && Math.abs(M.x - R.x) < SHOW.grabDist && this.vulnerable(M) && M.air < 120) {
+    const wait = !d.grab && d.giantT !== undefined && T >= d.giantT + SHOW.grabAfter && !this.choke && !this.rescue;
+    d.hush = wait && Math.abs(M.x - R.x) < SHOW.grabDist;   // the CPU starts nothing new in reach (ai.js): the grab comes as soon as he can be caught
+    if (wait && ['free', 'guard', 'stun'].includes(R.state) && R.grounded && Math.abs(M.x - R.x) < SHOW.grabDist && this.vulnerable(M) && M.air < 120) {
       d.grab = true; R.a.dir = Math.sign(M.x - R.x) || R.a.dir; R.qi = Math.max(R.qi, 25); this.attack(R, 'grab');
     }
     // his first choke: the meter fills fast (so 变身挣脱 is offered); still held after a while → the whale
